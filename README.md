@@ -36,6 +36,7 @@
 ### Recording
 
 - Full-screen recording, display selection (X11) and custom region (drag, move, resize, live W×H)
+- Single window recording that follows the window and leaves out anything covering it. The video keeps the window's initial size, and closing the window stops and saves the recording. The camera overlay and Smart Zoom are not included
 - Explicit **Start / Pause / Resume / Stop**. Choosing a region never starts a recording.
 - MP4 or MKV (H.264, software x264 `ultrafast`), 15/24/30/60 FPS, Low/Medium/High quality
 - Optional mouse cursor, recording timer and status indicator

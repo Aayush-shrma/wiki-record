@@ -24,6 +24,15 @@ bool has_element(const char* name) {
   return true;
 }
 
+// A window can be resized while recording, but a video cannot: letterbox to the initial size.
+// Encoders want even sizes, so an odd last row / column is cut off instead of rescaling everything.
+std::string fixed_size(int w, int h) {
+  std::string s;
+  if ((w | h) & 1) s = " ! videocrop right=" + std::to_string(w & 1) + " bottom=" + std::to_string(h & 1);
+  return s + " ! videoscale add-borders=true ! video/x-raw,pixel-aspect-ratio=1/1,width=" +
+         std::to_string(w & ~1) + ",height=" + std::to_string(h & ~1);
+}
+
 int quantizer_for(int quality) {
   static const int q[3] = {30, 25, 20};
   return q[std::clamp(quality, 0, 2)];
@@ -58,10 +67,11 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
   const int fps = o.fps;
 
   if (wayland_) {
-    if (!screencast_open(cast_, o.show_cursor, err)) return "";
+    if (!screencast_open(cast_, o.show_cursor, o.window, err)) return "";
     src = "pipewiresrc fd=" + std::to_string(cast_.fd) + " path=" + std::to_string(cast_.node) +
           " do-timestamp=true keepalive-time=1000 ! videoconvert ! videorate ! "
           "video/x-raw,framerate=" + std::to_string(fps) + "/1";
+    if (o.window && cast_.width > 1 && cast_.height > 1) src += fixed_size(cast_.width, cast_.height);
     if (o.area.valid() && o.monitor.valid() && cast_.width > 0) {
       // Region given in logical screen coordinates -> scale to the stream's pixel size.
       double sx = double(cast_.width) / o.monitor.w, sy = double(cast_.height) / o.monitor.h;
@@ -71,6 +81,11 @@ std::string Recorder::build_description(const RecordOptions& o, std::string& err
       src += " ! videocrop left=" + std::to_string(l) + " top=" + std::to_string(t) +
              " right=" + std::to_string(r) + " bottom=" + std::to_string(b);
     }
+  } else if (o.window) {
+    if (o.window_rect.w < 2 || o.window_rect.h < 2) { err = "The window is too small to record"; return ""; }
+    src = "ximagesrc name=screen use-damage=false show-pointer=" + std::string(o.show_cursor ? "true" : "false") +
+          " xid=" + std::to_string(o.window_xid) +
+          " ! video/x-raw,framerate=" + std::to_string(fps) + "/1" + fixed_size(o.window_rect.w, o.window_rect.h);
   } else {
     Rect r = o.area.valid() ? o.area : o.monitor;
     if (!r.valid()) { err = "No display geometry available"; return ""; }
@@ -202,6 +217,12 @@ void Recorder::set_system_muted(bool m) {
   if (!pipeline_) return;
   GstElement* v = gst_bin_get_by_name(GST_BIN(pipeline_), "sysvol");
   if (v) { g_object_set(v, "mute", m, nullptr); gst_object_unref(v); }
+}
+
+void Recorder::set_cursor_visible(bool v) {
+  if (!pipeline_) return;
+  GstElement* s = gst_bin_get_by_name(GST_BIN(pipeline_), "screen");
+  if (s) { g_object_set(s, "show-pointer", v, nullptr); gst_object_unref(s); }
 }
 
 gboolean Recorder::bus_cb(GstBus*, GstMessage* msg, gpointer self) {

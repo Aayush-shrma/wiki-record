@@ -5,7 +5,7 @@
 namespace wr {
 
 // XDG Desktop Portal ScreenCast session (Wayland). The portal shows its own
-// picker so the user chooses the display; we receive a PipeWire node + fd.
+// picker so the user chooses the display or window; we receive a PipeWire node + fd.
 struct ScreenCastSession {
   GDBusConnection* conn = nullptr;
   std::string session_path;
@@ -14,7 +14,7 @@ struct ScreenCastSession {
   int width = 0, height = 0;   // stream size if the portal reports it
 };
 
-bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err);
+bool screencast_open(ScreenCastSession& s, bool show_cursor, bool window, std::string& err);
 void screencast_close(ScreenCastSession& s);
 
 // Screenshot portal: returns path of a PNG file (portal-owned) or empty on failure.

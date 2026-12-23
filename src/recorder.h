@@ -19,6 +19,9 @@ struct RecordOptions {
   bool show_cursor = true;
   Rect monitor;                // X11: geometry of the display to record
   Rect area;                   // optional region, screen coordinates (invalid = whole display)
+  bool window = false;         // record a single window instead of the display
+  unsigned long window_xid = 0;   // X11 only; on Wayland the portal asks for the window
+  Rect window_rect;            // X11 only; the video keeps this size if the window is resized
   bool mic = false;
   std::string mic_device;
   bool system_audio = false;
@@ -40,6 +43,7 @@ class Recorder {
 
   void set_mic_muted(bool m);
   void set_system_muted(bool m);
+  void set_cursor_visible(bool v);   // X11 only
 
   RecState state() const { return state_; }
   double elapsed() const;

@@ -40,6 +40,9 @@ class MainWindow {
   void apply_css();
   void refresh_audio_devices();
   void choose_region(bool for_screenshot);
+  void choose_window();
+  void watch_window();
+  void release_window();
   void screenshot(const Rect& logical_area);
   bool begin_zoom(const std::string& path, const ZoomLog& log);
   Rect to_capture(const Rect& logical, int scale) const;
@@ -62,6 +65,7 @@ class MainWindow {
   GtkWidget* hint_ = nullptr;
   GtkWidget* area_full_ = nullptr;
   GtkWidget* area_region_ = nullptr;
+  GtkWidget* area_window_ = nullptr;
   GtkWidget* region_btn_ = nullptr;
   GtkWidget* region_label_ = nullptr;
   GtkWidget* mic_switch_ = nullptr;
@@ -76,6 +80,10 @@ class MainWindow {
   bool audio_ok_ = false;
   Rect region_;
   int region_monitor_ = 0;
+  unsigned long window_xid_ = 0;      // window picked by the user (X11)
+  std::string window_title_;
+  unsigned long recording_xid_ = 0;   // window being recorded right now (X11)
+  Rect recording_rect_;
   std::vector<int> scales_;
 
   Config cfg_;

@@ -85,7 +85,7 @@ bool portal_request(GDBusConnection* conn, const char* iface, const char* method
 
 }  // namespace
 
-bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err) {
+bool screencast_open(ScreenCastSession& s, bool show_cursor, bool window, std::string& err) {
   GError* e = nullptr;
   s.conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &e);
   if (!s.conn) {
@@ -116,12 +116,12 @@ bool screencast_open(ScreenCastSession& s, bool show_cursor, std::string& err) {
   s.session_path = sh;
   g_variant_unref(res);
 
-  // 2. SelectSources (monitors only, cursor embedded or hidden)
+  // 2. SelectSources (1 = monitors, 2 = windows; cursor embedded or hidden)
   ok = portal_request(s.conn, iface, "SelectSources", [&](const std::string& tok) {
     GVariantBuilder b;
     g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&b, "{sv}", "handle_token", g_variant_new_string(tok.c_str()));
-    g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(1));
+    g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(window ? 2 : 1));
     g_variant_builder_add(&b, "{sv}", "multiple", g_variant_new_boolean(FALSE));
     g_variant_builder_add(&b, "{sv}", "cursor_mode", g_variant_new_uint32(show_cursor ? 2 : 1));
     return g_variant_new("(oa{sv})", s.session_path.c_str(), &b);

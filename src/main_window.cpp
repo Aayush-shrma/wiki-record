@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "window_capture.h"
 #include "region_selector.h"
 #include "screenshot.h"
 #include <glib/gstdio.h>
@@ -104,12 +105,14 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   build_ui();
   recorder_.on_state = [this](RecState st) { if (tray_) tray_->set_state(st); refresh_ui(); };
   recorder_.on_error = [this](const std::string& e) {
+    release_window();
     zoom_tracker_.stop();
     set_status("Recording failed: " + e, true);
     gtk_window_present(GTK_WINDOW(win_));
     if (quit_after_) g_application_quit(G_APPLICATION(app_));
   };
   recorder_.on_finished = [this](const std::string& p) {
+    release_window();
     ZoomLog log = zoom_tracker_.stop();
     gchar* b = g_path_get_basename(p.c_str());
     set_status(std::string("Saved ") + b);
@@ -220,18 +223,26 @@ GtkWidget* MainWindow::build_record_page() {
   area_full_ = gtk_radio_button_new_with_label(nullptr, "Full screen");
   area_region_ = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(area_full_), "Region");
   gtk_box_pack_start(GTK_BOX(modes), area_full_, FALSE, FALSE, 0);
+  area_window_ = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(area_full_), "Window");
   gtk_box_pack_start(GTK_BOX(modes), area_region_, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(modes), area_window_, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card), labeled_row("Area", modes), FALSE, FALSE, 0);
   region_btn_ = gtk_button_new_with_label("Select region…");
   region_label_ = css_label("No region selected", "muted");
+  gtk_label_set_ellipsize(GTK_LABEL(region_label_), PANGO_ELLIPSIZE_END);
   GtkWidget* rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_box_pack_start(GTK_BOX(rrow), region_label_, TRUE, TRUE, 0);
   gtk_box_pack_end(GTK_BOX(rrow), region_btn_, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card), rrow, FALSE, FALSE, 0);
-  ON_CLICK(region_btn_, self->choose_region(false));
-  g_signal_connect(area_region_, "toggled", G_CALLBACK(+[](GtkToggleButton*, gpointer d) {
-    static_cast<MainWindow*>(d)->refresh_ui();
-  }), this);
+  ON_CLICK(region_btn_, {
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(self->area_window_))) self->choose_window();
+    else self->choose_region(false);
+  });
+  for (GtkWidget* mode : {area_region_, area_window_})
+    g_signal_connect(mode, "toggled", G_CALLBACK(+[](GtkToggleButton*, gpointer d) {
+      static_cast<MainWindow*>(d)->update_region_label();
+      static_cast<MainWindow*>(d)->refresh_ui();
+    }), this);
   gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
 
   GtkWidget* acard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -495,6 +506,14 @@ Rect MainWindow::to_capture(const Rect& r, int sf) const {
 }
 
 void MainWindow::update_region_label() {
+  bool window_mode = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_window_));
+  gtk_button_set_label(GTK_BUTTON(region_btn_), window_mode ? "Select window…" : "Select region…");
+  if (window_mode) {
+    gtk_label_set_text(GTK_LABEL(region_label_), session_is_wayland() ? "Your desktop asks for the window on start"
+                                                 : window_xid_       ? window_title_.c_str()
+                                                                     : "No window selected");
+    return;
+  }
   if (!region_.valid()) { gtk_label_set_text(GTK_LABEL(region_label_), "No region selected"); return; }
   gchar* t = g_strdup_printf("%d × %d at %d, %d", region_.w, region_.h, region_.x, region_.y);
   gtk_label_set_text(GTK_LABEL(region_label_), t);
@@ -521,6 +540,54 @@ void MainWindow::choose_region(bool for_screenshot) {
       gtk_widget_show(win_);
     }
   });
+}
+
+void MainWindow::choose_window() {
+  GtkWidget* menu = gtk_menu_new();
+  add_class(menu, "wr");
+  auto windows = list_windows();
+  for (const auto& w : windows) {
+    GtkWidget* it = gtk_menu_item_new_with_label(w.title.c_str());
+    GtkWidget* label = gtk_bin_get_child(GTK_BIN(it));
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 48);
+    g_object_set_data(G_OBJECT(it), "xid", GSIZE_TO_POINTER(w.xid));
+    g_signal_connect(it, "activate", G_CALLBACK(+[](GtkMenuItem* item, gpointer d) {
+      auto* self = static_cast<MainWindow*>(d);
+      self->window_xid_ = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(item), "xid"));
+      self->window_title_ = gtk_menu_item_get_label(item);
+      self->update_region_label();
+    }), this);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+  }
+  if (windows.empty()) {
+    GtkWidget* it = gtk_menu_item_new_with_label("No other windows are open");
+    gtk_widget_set_sensitive(it, FALSE);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+  }
+  gtk_widget_show_all(menu);
+  // The button owns the menu; opening the next one frees it.
+  g_object_set_data_full(G_OBJECT(region_btn_), "menu", g_object_ref_sink(menu), [](gpointer m) {
+    gtk_widget_destroy(GTK_WIDGET(m));
+    g_object_unref(m);
+  });
+  gtk_menu_popup_at_widget(GTK_MENU(menu), region_btn_, GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, nullptr);
+}
+
+// Called from tick() while a window is being recorded on X11.
+void MainWindow::watch_window() {
+  Rect r;
+  if (window_state(recording_xid_, r) == WindowState::Gone) {
+    recorder_.stop();   // save what was recorded so far
+    return;
+  }
+  // ximagesrc keeps drawing the pointer relative to the initial position, so hide it once the window has moved.
+  if (cfg_.show_cursor) recorder_.set_cursor_visible(r.x == recording_rect_.x && r.y == recording_rect_.y);
+}
+
+void MainWindow::release_window() {
+  if (recording_xid_) window_redirect(recording_xid_, false);
+  recording_xid_ = 0;
 }
 
 void MainWindow::screenshot(const Rect& logical_area) {
@@ -600,7 +667,9 @@ void MainWindow::refresh_ui() {
   bool region_mode = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_region_));
   gtk_widget_set_sensitive(area_full_, idle);
   gtk_widget_set_sensitive(area_region_, idle);
-  gtk_widget_set_sensitive(region_btn_, idle && region_mode);
+  bool window_mode = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_window_));
+  gtk_widget_set_sensitive(area_window_, idle);
+  gtk_widget_set_sensitive(region_btn_, idle && (region_mode || (window_mode && !session_is_wayland())));
   gtk_widget_set_sensitive(shot_full_, idle);
   gtk_widget_set_sensitive(shot_region_, idle);
   gtk_widget_set_sensitive(mic_switch_, idle && audio_ok_);
@@ -619,14 +688,16 @@ void MainWindow::refresh_ui() {
   if (s == RecState::Recording) { gtk_style_context_add_class(dc, "rec"); set_status("Recording"); }
   else if (s == RecState::Paused) { gtk_style_context_add_class(dc, "paused"); set_status("Paused"); }
   else if (s == RecState::Stopping) set_status("Saving…");
-  bool zoom_on = cfg_.auto_zoom && !session_is_wayland();
+  bool zoom_on = cfg_.auto_zoom && !session_is_wayland() && !window_mode;
   gchar* h = g_strdup_printf("%s · %d FPS · %s%s", cfg_.output_dir.c_str(), cfg_.fps,
-                             cfg_.format == "mp4" ? "MP4" : "MKV", zoom_on ? " · Smart zoom" : "");
+                             cfg_.format == "mp4" ? "MP4" : "MKV",
+                             zoom_on ? " · Smart zoom" : window_mode ? " · no camera or zoom" : "");
   gtk_label_set_text(GTK_LABEL(hint_), h);
   g_free(h);
 }
 
 bool MainWindow::tick() {
+  if (recording_xid_ && (recorder_.state() == RecState::Recording || recorder_.state() == RecState::Paused)) watch_window();
   int t = int(recorder_.elapsed());
   gchar* s = g_strdup_printf("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60);
   gtk_label_set_text(GTK_LABEL(timer_), s);
@@ -704,6 +775,20 @@ void MainWindow::start_recording() {
   int sf = scales_.empty() ? 1 : scales_[idx];
   Rect logical_area = monitors_.empty() ? Rect{} : monitors_[idx];
   if (!monitors_.empty()) o.monitor = to_capture(monitors_[idx], sf);
+  o.window = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_window_));
+  if (o.window && !session_is_wayland()) {
+    if (!window_xid_) { set_status("Select a window first, or switch to Full screen", true); return; }
+    // ximagesrc records the whole screen if the window does not exist, so never start without it.
+    WindowState st = window_state(window_xid_, o.window_rect);
+    if (st == WindowState::Gone) {
+      window_xid_ = 0;
+      update_region_label();
+      set_status("That window was closed. Select another one", true);
+      return;
+    }
+    if (st == WindowState::Hidden) { set_status("That window is minimized. Restore it first", true); return; }
+    o.window_xid = window_xid_;
+  }
   if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(area_region_))) {
     if (!region_.valid()) { set_status("Select a region first, or switch to Full screen", true); return; }
     int rsf = scales_.empty() ? 1 : scales_[std::min<int>(region_monitor_, scales_.size() - 1)];
@@ -720,12 +805,18 @@ void MainWindow::start_recording() {
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sys_mute_), FALSE);
   std::string err;
   set_status("Starting…");
+  if (o.window_xid) {
+    recording_xid_ = o.window_xid;
+    recording_rect_ = o.window_rect;
+    window_redirect(recording_xid_, true);
+  }
   if (!recorder_.start(o, err)) {
+    release_window();
     set_status(err, true);
     refresh_ui();
     return;
   }
-  if (cfg_.auto_zoom && !session_is_wayland()) {
+  if (cfg_.auto_zoom && !session_is_wayland() && !o.window) {
     zoom_tracker_.start(logical_area, [this]() { return recorder_.elapsed(); },
                         [this]() { return recorder_.state() == RecState::Recording; });
   }

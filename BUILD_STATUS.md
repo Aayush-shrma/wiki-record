@@ -42,4 +42,4 @@ no GPU, no Wayland. "Tested" below means verified there. Nothing here has run on
 ## Known gaps
 * Software x264 only; no VA-API hardware encoding yet.
 * Debian was not tested (Ubuntu 24.04 only); package names are the same on current Debian.
-* Window selection and webcam are out of scope for the MVP.
+* Window recording works on X11. On Wayland it asks the portal for a window instead of a display, which is **not tested**.

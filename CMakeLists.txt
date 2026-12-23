@@ -14,7 +14,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK3 REQUIRED gtk+-3.0)
 pkg_check_modules(GST REQUIRED gstreamer-1.0)
 pkg_check_modules(GIOUNIX REQUIRED gio-unix-2.0)
-pkg_check_modules(X11 x11)
+pkg_check_modules(X11 x11 xcomposite)
 pkg_check_modules(APPIND ayatana-appindicator3-0.1)
 
 add_executable(wiki-record
@@ -25,6 +25,7 @@ add_executable(wiki-record
   src/audio.cpp
   src/region_selector.cpp
   src/screenshot.cpp
+  src/window_capture.cpp
   src/shortcuts.cpp
   src/tray.cpp
   src/main_window.cpp
@@ -61,7 +62,7 @@ if(X11_FOUND)
   target_include_directories(wiki-record PRIVATE ${X11_INCLUDE_DIRS})
   target_link_libraries(wiki-record PRIVATE ${X11_LIBRARIES})
 else()
-  message(WARNING "libx11-dev not found: global shortcuts disabled")
+  message(WARNING "libx11-dev or libxcomposite-dev not found: global shortcuts and window recording on X11 disabled")
 endif()
 
 if(APPIND_FOUND)

@@ -100,6 +100,7 @@ Customize your webcam appearance with different camera overlay shapes.
 
 - Microphone, system audio, both mixed, or video only
 - Device selection and live mute buttons
+- Falls back to the default device if the saved one is not connected
 
 ### Screenshots and more
 

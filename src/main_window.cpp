@@ -112,7 +112,7 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
   recorder_.on_finished = [this](const std::string& p) {
     ZoomLog log = zoom_tracker_.stop();
     gchar* b = g_path_get_basename(p.c_str());
-    set_status(std::string("Saved ") + b);
+    set_status(std::string("Saved ") + b + audio_note_);
     g_free(b);
     refresh_library();
     bool zooming = begin_zoom(p, log);
@@ -477,7 +477,11 @@ void MainWindow::refresh_audio_devices() {
     gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(combo));
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "", dflt);
     for (auto& d : devs) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), d.name.c_str(), d.description.c_str());
-    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), sel.c_str())) gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
+    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), sel.c_str())) {
+      // Keep the saved choice visible so it is used again once the device is back.
+      gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), sel.c_str(), "Saved device (not connected)");
+      gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), sel.c_str());
+    }
     g_signal_handlers_unblock_matched(combo, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
   };
   fill(mic_combo_, mic_devs_, "System default", cfg_.mic_device);
@@ -584,6 +588,7 @@ std::string MainWindow::next_output_path(const char* ext) const {
 
 void MainWindow::set_status(const std::string& text, bool error) {
   gtk_label_set_text(GTK_LABEL(status_), text.c_str());
+  gtk_widget_set_tooltip_text(status_, text.c_str());   // the label is ellipsized
   GtkStyleContext* c = gtk_widget_get_style_context(status_);
   if (error) { gtk_style_context_add_class(c, "error"); gtk_style_context_remove_class(c, "muted"); }
   else { gtk_style_context_remove_class(c, "error"); gtk_style_context_add_class(c, "muted"); }
@@ -616,7 +621,7 @@ void MainWindow::refresh_ui() {
   GtkStyleContext* dc = gtk_widget_get_style_context(dot_);
   gtk_style_context_remove_class(dc, "rec");
   gtk_style_context_remove_class(dc, "paused");
-  if (s == RecState::Recording) { gtk_style_context_add_class(dc, "rec"); set_status("Recording"); }
+  if (s == RecState::Recording) { gtk_style_context_add_class(dc, "rec"); set_status("Recording" + audio_note_); }
   else if (s == RecState::Paused) { gtk_style_context_add_class(dc, "paused"); set_status("Paused"); }
   else if (s == RecState::Stopping) set_status("Saving…");
   bool zoom_on = cfg_.auto_zoom && !session_is_wayland();
@@ -674,7 +679,7 @@ bool MainWindow::begin_zoom(const std::string& path, const ZoomLog& log) {
         if (ok) {
           if (!cfg_.keep_original) g_remove(path.c_str());
           gchar* b = g_path_get_basename(out.c_str());
-          set_status(std::string("Saved ") + b);
+          set_status(std::string("Saved ") + b + audio_note_);
           g_free(b);
         } else {
           set_status("Smart zoom failed: " + e + " (original recording kept)", true);
@@ -710,10 +715,27 @@ void MainWindow::start_recording() {
     o.area = to_capture(region_, rsf);
     logical_area = region_;
   }
+  audio_note_.clear();
+  if (cfg_.mic || cfg_.system_audio) {
+    refresh_audio_devices();   // devices may have been unplugged since the last scan
+    if (!audio_ok_) audio_note_ = " · no audio (sound server not found)";
+  }
+  auto connected = [](const std::vector<AudioDevice>& devs, const std::string& name) {
+    return std::any_of(devs.begin(), devs.end(), [&](const AudioDevice& d) { return d.name == name; });
+  };
   o.mic = cfg_.mic && audio_ok_;
   o.mic_device = cfg_.mic_device;
+  if (o.mic && !o.mic_device.empty() && !connected(mic_devs_, o.mic_device)) {
+    o.mic_device.clear();
+    audio_note_ += " · default mic used (saved one not connected)";
+  }
   o.system_audio = cfg_.system_audio && audio_ok_;
-  o.system_device = cfg_.system_device.empty() ? default_system_name() : cfg_.system_device;
+  o.system_device = cfg_.system_device;
+  if (o.system_audio && !o.system_device.empty() && !connected(sys_devs_, o.system_device)) {
+    o.system_device.clear();
+    audio_note_ += " · default system audio used (saved one not connected)";
+  }
+  if (o.system_device.empty()) o.system_device = default_system_name();
   o.border_style = border_.active_style();
   g_content_scale = o.border_style >= 0 ? border_content_scale() : 1.0;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mic_mute_), FALSE);

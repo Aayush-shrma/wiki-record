@@ -74,6 +74,7 @@ class MainWindow {
   GtkWidget* sys_combo_ = nullptr;
   std::vector<AudioDevice> mic_devs_, sys_devs_;
   bool audio_ok_ = false;
+  std::string audio_note_;   // shown in the status when a saved device was missing
   Rect region_;
   int region_monitor_ = 0;
   std::vector<int> scales_;

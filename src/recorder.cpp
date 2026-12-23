@@ -29,6 +29,12 @@ int quantizer_for(int quality) {
   return q[std::clamp(quality, 0, 2)];
 }
 
+// A recording that fails before the first frame leaves an empty file behind.
+void remove_if_empty(const std::string& path) {
+  GStatBuf st;
+  if (g_stat(path.c_str(), &st) == 0 && st.st_size == 0) g_remove(path.c_str());
+}
+
 }  // namespace
 
 Recorder::~Recorder() {
@@ -158,6 +164,7 @@ bool Recorder::start(const RecordOptions& opts, std::string& err) {
     g_source_remove(bus_watch_); bus_watch_ = 0;
     gst_object_unref(pipeline_); pipeline_ = nullptr;
     if (wayland_) { screencast_close(cast_); if (cast_.fd >= 0) close(cast_.fd); cast_.fd = -1; }
+    remove_if_empty(opts_.path);
     return false;
   }
   start_us_ = g_get_monotonic_time();
@@ -248,6 +255,7 @@ void Recorder::finish(bool ok, const std::string& err) {
     if (cast_.fd >= 0) { close(cast_.fd); cast_.fd = -1; }
   }
   std::string path = opts_.path;
+  if (!ok) remove_if_empty(path);
   set_state(RecState::Idle);
   if (ok) { if (on_finished) on_finished(path); }
   else if (on_error) on_error(err);

@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include "shortcuts.h"
 
 namespace wr {
 
@@ -17,6 +18,7 @@ struct Config {
   bool auto_zoom = true;
   int zoom_level = 1;
   bool keep_original = true;
+  HotkeyAccels hotkeys;
 
   static Config load();
   void save() const;

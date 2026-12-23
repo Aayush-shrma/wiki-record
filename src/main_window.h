@@ -39,6 +39,9 @@ class MainWindow {
   void set_status(const std::string& text, bool error = false);
   void apply_css();
   void refresh_audio_devices();
+  GtkWidget* build_hotkeys_card();
+  void apply_hotkeys();
+  void edit_hotkey(size_t index);
   void choose_region(bool for_screenshot);
   void screenshot(const Rect& logical_area);
   bool begin_zoom(const std::string& path, const ZoomLog& log);
@@ -86,6 +89,8 @@ class MainWindow {
   guint tick_id_ = 0;
   std::unique_ptr<Tray> tray_;
   Shortcuts shortcuts_;
+  GtkWidget* hotkey_btns_[kHotkeys.size()] = {};
+  GtkWidget* hotkey_note_ = nullptr;
   CameraOverlay camera_;
   BorderDesigner border_;
   double content_scale_ = 1.0; 

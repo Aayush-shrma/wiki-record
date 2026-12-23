@@ -137,10 +137,13 @@ Add `--user` if you installed with `--user`.
 
 | Keys       | Action                               |
 | ---------- | ------------------------------------ |
+| Ctrl+Alt+B | Start recording                      |
 | Ctrl+Alt+S | Screenshot (opens the area selector) |
 | Ctrl+Alt+R | Open the recording controls          |
 | Ctrl+Alt+P | Pause / Resume                       |
 | Ctrl+Alt+Q | Stop recording                       |
+
+Change or turn off any of them in **Settings → Hotkeys**. If another app already uses a combination, only that one is skipped and the app tells you which.
 
 - **X11:** shortcuts work globally, even when the window is minimized.
 - **Wayland:** they work only while the Wiki-Record window is focused. For global use, add custom shortcuts in your desktop settings that run these commands:

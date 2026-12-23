@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "region_selector.h"
 #include "screenshot.h"
+#include <gdk/gdkkeysyms.h>
 #include <glib/gstdio.h>
 #include <algorithm>
 #include <cstdio>
@@ -92,10 +93,61 @@ GtkWidget* labeled_row(const char* label, GtkWidget* control) {
   return row;
 }
 
+std::string accel_label(const std::string& accel) {
+  guint key = 0;
+  GdkModifierType mods = GdkModifierType(0);
+  gtk_accelerator_parse(accel.c_str(), &key, &mods);
+  if (!key) return "Not set";
+  gchar* l = gtk_accelerator_get_label(key, mods);
+  std::string s = l;
+  g_free(l);
+  return s;
+}
+
+// A global hotkey without a modifier would swallow normal typing in every app.
+bool usable_hotkey(guint key, GdkModifierType mods) {
+  if (mods & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK)) return true;
+  return (key >= GDK_KEY_F1 && key <= GDK_KEY_F35) || key == GDK_KEY_Print || key == GDK_KEY_Pause;
+}
+
+struct HotkeyCapture { MainWindow* self; const HotkeyAccels& current; size_t index; std::string accel; };
+
+// Key handler of the "Press the new hotkey" dialog.
+gboolean on_hotkey_press(GtkWidget* w, GdkEventKey* e, gpointer d) {
+  auto* c = static_cast<HotkeyCapture*>(d);
+  if (e->is_modifier) return TRUE;
+  GdkKeymap* km = gdk_keymap_get_for_display(gtk_widget_get_display(w));
+  GdkModifierType mods = GdkModifierType(e->state);
+  gdk_keymap_add_virtual_modifiers(km, &mods);
+  mods = GdkModifierType(mods & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK));
+  if (!mods && e->keyval == GDK_KEY_Escape) { gtk_dialog_response(GTK_DIALOG(w), GTK_RESPONSE_CANCEL); return TRUE; }
+  if (!mods && e->keyval == GDK_KEY_BackSpace) { gtk_dialog_response(GTK_DIALOG(w), GTK_RESPONSE_OK); return TRUE; }
+  // Use the unshifted key, so Shift+1 is stored as Shift+1 and not as Shift+exclam.
+  GdkKeymapKey k{e->hardware_keycode, e->group, 0};
+  guint key = gdk_keymap_lookup_key(km, &k);
+  if (!key) key = gdk_keyval_to_lower(e->keyval);
+  if (!usable_hotkey(key, mods)) {
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(w), "Use Ctrl, Alt or Super together with another key.");
+    return TRUE;
+  }
+  gchar* name = gtk_accelerator_name(key, mods);
+  c->accel = name;
+  g_free(name);
+  for (size_t i = 0; i < kHotkeys.size(); ++i) {
+    if (i == c->index || accel_label(c->current[i]) != accel_label(c->accel)) continue;
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(w), "%s is already used for \"%s\".",
+                                             accel_label(c->accel).c_str(), kHotkeys[i].label);
+    c->accel.clear();
+    return TRUE;
+  }
+  gtk_dialog_response(GTK_DIALOG(w), GTK_RESPONSE_OK);
+  return TRUE;
+}
+
 }  // namespace
 
 #define ON_CLICK(w, body) \
-  g_signal_connect(w, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) { auto* self = static_cast<MainWindow*>(d); (void)self; body; }), this)
+  g_signal_connect(w, "clicked", G_CALLBACK(+[](GtkWidget* widget, gpointer d) { auto* self = static_cast<MainWindow*>(d); (void)self; (void)widget; body; }), this)
 #define ON_CHANGED(w, body) \
   g_signal_connect(w, "changed", G_CALLBACK(+[](GtkWidget* widget, gpointer d) { auto* self = static_cast<MainWindow*>(d); (void)self; (void)widget; body; }), this)
 
@@ -122,16 +174,10 @@ MainWindow::MainWindow(GtkApplication* app) : app_(app) {
 
   tray_ = std::make_unique<Tray>();
   tray_->on_action = [this](const char* a) { g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr); };
-  const char* s_acc[] = {"<Ctrl><Alt>s", nullptr}; const char* r_acc[] = {"<Ctrl><Alt>r", nullptr};
-  const char* p_acc[] = {"<Ctrl><Alt>p", nullptr}; const char* q_acc[] = {"<Ctrl><Alt>q", nullptr};
-  gtk_application_set_accels_for_action(app_, "app.screenshot-region", s_acc);
-  gtk_application_set_accels_for_action(app_, "app.show", r_acc);
-  gtk_application_set_accels_for_action(app_, "app.pause-toggle", p_acc);
-  gtk_application_set_accels_for_action(app_, "app.stop", q_acc);
-  bool global = shortcuts_.install([this](const char* a) {
+  shortcuts_.set_callback([this](const char* a) {
     g_action_group_activate_action(G_ACTION_GROUP(app_), a, nullptr);
   });
-  if (!global) g_message("Global shortcuts unavailable (Wayland or key combo in use); in-window shortcuts only.");
+  apply_hotkeys();
   refresh_ui();
   tick_id_ = g_timeout_add(200, [](gpointer d) -> gboolean {
     return static_cast<MainWindow*>(d)->tick() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
@@ -462,11 +508,79 @@ GtkWidget* MainWindow::build_settings_page() {
   gtk_box_pack_start(GTK_BOX(acard), rescan, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), acard, FALSE, FALSE, 0);
   refresh_audio_devices();
+  gtk_box_pack_start(GTK_BOX(page), build_hotkeys_card(), FALSE, FALSE, 0);
 
   GtkWidget* sc = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_container_add(GTK_CONTAINER(sc), page);
   return sc;
+}
+
+GtkWidget* MainWindow::build_hotkeys_card() {
+  GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  add_class(card, "card");
+  gtk_box_pack_start(GTK_BOX(card), css_label("HOTKEYS", "section"), FALSE, FALSE, 0);
+  for (size_t i = 0; i < kHotkeys.size(); ++i) {
+    GtkWidget* b = hotkey_btns_[i] = gtk_button_new();
+    gtk_widget_set_size_request(b, 150, -1);
+    g_object_set_data(G_OBJECT(b), "index", GSIZE_TO_POINTER(i));
+    ON_CLICK(b, self->edit_hotkey(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(widget), "index"))));
+    gtk_box_pack_start(GTK_BOX(card), labeled_row(kHotkeys[i].label, b), FALSE, FALSE, 0);
+  }
+  hotkey_note_ = css_label("", "muted");
+  gtk_label_set_line_wrap(GTK_LABEL(hotkey_note_), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(hotkey_note_), 42);
+  gtk_box_pack_start(GTK_BOX(card), hotkey_note_, FALSE, FALSE, 0);
+  return card;
+}
+
+void MainWindow::apply_hotkeys() {
+  const Shortcuts::Failed failed = shortcuts_.bind(cfg_.hotkeys);
+  std::string taken;
+  for (size_t i = 0; i < kHotkeys.size(); ++i) {
+    const std::string label = accel_label(cfg_.hotkeys[i]);
+    const char* accels[] = {label == "Not set" ? nullptr : cfg_.hotkeys[i].c_str(), nullptr};
+    gtk_application_set_accels_for_action(app_, (std::string("app.") + kHotkeys[i].action).c_str(), accels);
+    gtk_button_set_label(GTK_BUTTON(hotkey_btns_[i]), label.c_str());
+    if (failed[i]) taken += (taken.empty() ? "" : ", ") + label;
+  }
+  GtkStyleContext* c = gtk_widget_get_style_context(hotkey_note_);
+  gtk_style_context_remove_class(c, "error");
+  if (!taken.empty()) {
+    const std::string msg = "Hotkey used by another app: " + taken;
+    gtk_style_context_add_class(c, "error");
+    gtk_label_set_text(GTK_LABEL(hotkey_note_), (msg + ". Pick a different one.").c_str());
+    if (recorder_.state() == RecState::Idle && !zoom_export_.busy()) set_status(msg, true);
+  } else {
+    gtk_label_set_text(GTK_LABEL(hotkey_note_),
+                       Shortcuts::supported() ? "Click a hotkey to change it. They work in every app."
+                                              : "Click a hotkey to change it. On Wayland they only work while this window is focused.");
+  }
+}
+
+void MainWindow::edit_hotkey(size_t index) {
+  shortcuts_.bind({});   // release our own grabs so the current combos can be pressed here
+  GtkWidget* dlg = gtk_message_dialog_new(GTK_WINDOW(win_), GTK_DIALOG_MODAL, GTK_MESSAGE_OTHER, GTK_BUTTONS_CANCEL,
+                                          "%s", kHotkeys[index].label);
+  add_class(dlg, "wr");
+  const char* help = "Press the new hotkey.\nBackspace turns it off, Esc cancels.";
+  gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", help);
+  auto* cap = new HotkeyCapture{this, cfg_.hotkeys, index, ""};
+  g_signal_connect(dlg, "key-press-event", G_CALLBACK(on_hotkey_press), cap);
+  // Not gtk_dialog_run(): its nested main loop would block Quit while the dialog is open.
+  g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* w, gint response, gpointer d) {
+    auto* c = static_cast<HotkeyCapture*>(d);
+    MainWindow* self = c->self;
+    if (response == GTK_RESPONSE_OK) {
+      self->cfg_.hotkeys[c->index] = c->accel;
+      self->cfg_.save();
+      if (self->recorder_.state() == RecState::Idle && !self->zoom_export_.busy()) self->set_status("Ready");   // drop an old conflict message
+    }
+    delete c;
+    gtk_widget_destroy(GTK_WIDGET(w));
+    self->apply_hotkeys();
+  }), cap);
+  gtk_widget_show(dlg);
 }
 
 void MainWindow::refresh_audio_devices() {

@@ -22,6 +22,7 @@ static std::string default_output_dir() {
 Config Config::load() {
   Config c;
   c.output_dir = default_output_dir();
+  for (size_t i = 0; i < kHotkeys.size(); ++i) c.hotkeys[i] = kHotkeys[i].accel;
   GKeyFile* kf = g_key_file_new();
   if (g_key_file_load_from_file(kf, config_path().c_str(), G_KEY_FILE_NONE, nullptr)) {
     GError* e = nullptr;
@@ -55,6 +56,8 @@ Config Config::load() {
     c.auto_zoom = getb("auto_zoom", c.auto_zoom);
     c.zoom_level = geti("zoom_level", c.zoom_level);
     c.keep_original = getb("keep_original", c.keep_original);
+    for (size_t i = 0; i < kHotkeys.size(); ++i)
+      c.hotkeys[i] = gets((std::string("hotkey_") + kHotkeys[i].action).c_str(), c.hotkeys[i]);
   }
   g_key_file_free(kf);
   if (c.fps < 5 || c.fps > 120) c.fps = 30;
@@ -80,6 +83,8 @@ void Config::save() const {
   g_key_file_set_boolean(kf, "main", "auto_zoom", auto_zoom);
   g_key_file_set_integer(kf, "main", "zoom_level", zoom_level);
   g_key_file_set_boolean(kf, "main", "keep_original", keep_original);
+  for (size_t i = 0; i < kHotkeys.size(); ++i)
+    g_key_file_set_string(kf, "main", (std::string("hotkey_") + kHotkeys[i].action).c_str(), hotkeys[i].c_str());
   gchar* dir = g_path_get_dirname(config_path().c_str());
   g_mkdir_with_parents(dir, 0700);
   g_free(dir);
